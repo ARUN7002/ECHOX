@@ -1,0 +1,6 @@
+{
+  "name": "ECHOX · Kural Desk",
+  "description": "Voice-first bilingual Tamil & English order desk for tailors, repair shops, grocery shops, and small workshops.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

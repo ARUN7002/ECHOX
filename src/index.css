@@ -1,0 +1,77 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --paper-bg: #F3EFE2;
+    --paper-card: #FAF7EE;
+    --paper-tint: #EAE4D3;
+    --indigo-ink: #102359;
+    --indigo-mid: #1E3882;
+    --indigo-muted: #4C5D8A;
+    --gold-contour: #B9923B;
+    --gold-soft: rgba(185, 146, 59, 0.25);
+    --hairline: rgba(16, 35, 89, 0.16);
+  }
+
+  html {
+    background-color: var(--paper-bg);
+    color: var(--indigo-ink);
+    font-family: "Plus Jakarta Sans", "Noto Sans Tamil", sans-serif;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--paper-bg);
+    background-image:
+      linear-gradient(to right, rgba(16, 35, 89, 0.035) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(16, 35, 89, 0.035) 1px, transparent 1px);
+    background-size: 32px 32px;
+    color: var(--indigo-ink);
+    min-height: 100vh;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  [lang="ta"] body,
+  .font-tamil {
+    font-family: "Noto Sans Tamil", "Plus Jakarta Sans", sans-serif;
+  }
+}
+
+.font-display {
+  font-family: "Barlow Condensed", "Noto Sans Tamil", sans-serif;
+}
+
+.font-mono-tech {
+  font-family: "IBM Plex Mono", "Noto Sans Tamil", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Blueprint halftone / archival cutout framing */
+.blueprint-plate {
+  background-color: #ECE7D6;
+  border: 1px solid rgba(16, 35, 89, 0.22);
+}
+
+.blueprint-indigo-wash {
+  background: linear-gradient(135deg, #102359 0%, #1A3685 100%);
+  color: #F3EFE2;
+}
+
+.stitch-divider {
+  border-top: 1px dashed rgba(185, 146, 59, 0.65);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
