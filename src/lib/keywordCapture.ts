@@ -1,56 +1,5 @@
+import { AI_GUARD_CONFIG } from "../../aiGuardConfig";
 import type { KeywordCaptureResult, KeywordItem, Language } from "../types";
-
-export const QWEN_SYSTEM_PROMPT = `You extract order keywords from a spoken transcript. The transcript may be Tamil script, romanized Tamil (Tanglish), English, or a mix, and may contain greetings and small talk. Ignore small talk. Extract only what is explicitly said. Never invent a name, item, place or time. Normalize item names to English (venum = want, ku = at/for, v2la = at home). Convert times to 24h HH:MM. If an essential field is missing (items, fulfilment, and for delivery: location, and time), list it in 'missing'. Return JSON only.
-
-Few-shot examples:
-1) Transcript: "Vanakkam anna, veetla ellarum nalla irukangala? Enaku 2 kg ponni arisi v2la 6 pm ku venum, Anna Nagar 3rd street"
-Output: {"addressed_person":null,"items":[{"name":"ponni rice","qty":2,"unit":"kg"}],"fulfilment":"delivery","location":"Anna Nagar 3rd street","time":"18:00","notes":null,"missing":[],"confidence":0.95}
-
-2) Transcript: "வணக்கம், இரண்டு காட்டன் பிளவுஸ் தைக்க வேண்டும், கடைக்கு வந்து வாங்கிக்கிறேன்"
-Output: {"addressed_person":null,"items":[{"name":"cotton blouse stitching","qty":2,"unit":"pieces"}],"fulfilment":"pickup","location":null,"time":null,"notes":null,"missing":["time"],"confidence":0.92}
-
-3) Transcript: "Ravi order ready, 4 pm kudukalam, button fix paniyachu"
-Output: {"addressed_person":"Ravi","items":[{"name":"button fix","qty":null,"unit":null}],"fulfilment":"pickup","location":null,"time":"16:00","notes":"order ready","missing":[],"confidence":0.93}
-
-4) Transcript: "Hey buddy, hope business is good. Need mixer jar coupler repaired and delivered by 5:30 PM"
-Output: {"addressed_person":null,"items":[{"name":"mixer jar coupler repair","qty":1,"unit":"piece"}],"fulfilment":"delivery","location":null,"time":"17:30","notes":null,"missing":["location"],"confidence":0.9}`;
-
-export const QWEN_JSON_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: [
-    "addressed_person",
-    "items",
-    "fulfilment",
-    "location",
-    "time",
-    "notes",
-    "missing",
-    "confidence",
-  ],
-  properties: {
-    addressed_person: { type: ["string", "null"] },
-    items: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["name", "qty", "unit"],
-        properties: {
-          name: { type: "string" },
-          qty: { type: ["number", "null"] },
-          unit: { type: ["string", "null"] },
-        },
-      },
-    },
-    fulfilment: { type: ["string", "null"], enum: ["delivery", "pickup", null] },
-    location: { type: ["string", "null"] },
-    time: { type: ["string", "null"] },
-    notes: { type: ["string", "null"] },
-    missing: { type: "array", items: { type: "string" } },
-    confidence: { type: "number" },
-  },
-};
 
 // Cross-script lexicon so Tamil/Tanglish transcripts match normalized English item names
 const ITEM_SYNONYM_GROUPS: string[][] = [
@@ -119,6 +68,147 @@ function itemMatchesTranscript(itemName: string, transcript: string): boolean {
     }
   }
   return false;
+}
+
+const SHOP_TYPE_ITEM_CATALOG: Record<string, string[]> = {
+  tailor: [
+    "cotton blouse stitching",
+    "saree blouse piping",
+    "school uniform skirt hemming",
+    "saree fall & pico",
+    "pant waist alteration",
+    "shirt sleeve hemming",
+    "silk kurta collar repair",
+    "button fix",
+    "zipper replacement",
+  ],
+  grocery: [
+    "ponni rice",
+    "gingelly oil",
+    "toor dal",
+    "filter coffee powder",
+    "jaggery",
+    "milk",
+    "sugar",
+    "eggs",
+    "tomatoes",
+    "onions",
+    "potatoes",
+  ],
+  repair: [
+    "mixer jar coupler repair",
+    "ceiling fan capacitor",
+    "iron box cord repair",
+    "bicycle puncture repair",
+    "shoe sole stitching",
+    "key duplication",
+    "phone screen replacement",
+  ],
+  other: [],
+};
+
+const TANGLISH_TO_ENGLISH_WORDS: Record<string, string> = {
+  arisi: "rice",
+  "அரிசி": "rice",
+  "பொன்னி": "ponni",
+  blouse: "blouse",
+  "பிளவுஸ்": "blouse",
+  sattai: "shirt",
+  "சட்டை": "shirt",
+  pavadai: "skirt",
+  "பாவாடை": "skirt",
+  seerudai: "uniform",
+  "சீருடை": "uniform",
+  podavai: "saree",
+  "சேலை": "saree",
+  ennai: "oil",
+  "எண்ணெய்": "oil",
+  paruppu: "dal",
+  "பருப்பு": "dal",
+  vellam: "jaggery",
+  "வெல்லம்": "jaggery",
+  paal: "milk",
+  "பால்": "milk",
+  sakkara: "sugar",
+  "சர்க்கரை": "sugar",
+  muttai: "eggs",
+  "முட்டை": "eggs",
+  thaikkanum: "stitching",
+  thaiyal: "stitching",
+  "தைக்க": "stitching",
+  oram: "hemming",
+  "ஓரம்": "hemming",
+  pazhuthu: "repair",
+  "பழுது": "repair",
+  mixie: "mixer",
+  "மிக்ஸி": "mixer",
+  "ஜார்": "jar",
+  "கப்ளர்": "coupler",
+  thakkali: "tomatoes",
+  "தக்காளி": "tomatoes",
+  vengayam: "onions",
+  "வெங்காயம்": "onions",
+  "காட்டன்": "cotton",
+  pattu: "silk",
+  "பட்டு": "silk",
+};
+
+function normalizeTanglishWords(rawName: string): string {
+  const words = rawName
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => TANGLISH_TO_ENGLISH_WORDS[w] ?? w);
+  return words.join(" ").trim() || rawName.trim();
+}
+
+function fuzzyMatchShopItem(
+  itemName: string,
+  shopType?: string,
+  shopItemHistory: string[] = []
+): string {
+  const normalized = normalizeTanglishWords(itemName);
+  const catalog = [
+    ...shopItemHistory,
+    ...(shopType ? SHOP_TYPE_ITEM_CATALOG[shopType] ?? [] : []),
+  ];
+  if (catalog.length === 0) return normalized;
+
+  const queryTokens = normalized
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2);
+  if (queryTokens.length === 0) return normalized;
+
+  let bestMatch = normalized;
+  let bestScore = 0;
+
+  for (const candidate of catalog) {
+    const candTokens = candidate
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((t) => t.length >= 2);
+    if (candTokens.length === 0) continue;
+
+    let overlap = 0;
+    for (const qt of queryTokens) {
+      if (
+        candTokens.some(
+          (ct) => ct === qt || ct.startsWith(qt) || qt.startsWith(ct)
+        )
+      ) {
+        overlap += 1;
+      }
+    }
+    const unionSize = new Set([...queryTokens, ...candTokens]).size;
+    const score = unionSize > 0 ? overlap / unionSize : 0;
+    if (overlap >= 2 && score >= 0.5 && score > bestScore) {
+      bestScore = score;
+      bestMatch = candidate;
+    }
+  }
+
+  return bestMatch;
 }
 
 export function validateAndResolveTime(
@@ -212,7 +302,9 @@ export function validateAndResolveTime(
 export function applyCodeSideChecks(
   raw: Partial<KeywordCaptureResult>,
   transcript: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  shopType?: string,
+  shopItemHistory: string[] = []
 ): KeywordCaptureResult {
   const rawItems: KeywordItem[] = Array.isArray(raw.items) ? raw.items : [];
   const verifiedItems = rawItems
@@ -224,7 +316,7 @@ export function applyCodeSideChecks(
         itemMatchesTranscript(it.name.trim(), transcript)
     )
     .map((it) => ({
-      name: it.name.trim(),
+      name: fuzzyMatchShopItem(it.name.trim(), shopType, shopItemHistory),
       qty: typeof it.qty === "number" && Number.isFinite(it.qty) ? it.qty : null,
       unit: typeof it.unit === "string" && it.unit.trim() ? it.unit.trim() : null,
     }));
@@ -333,6 +425,9 @@ export interface CapturePipelineOutcome {
   textTa: string;
   usedBackup: boolean;
   offlineFallback: boolean;
+  tooShort?: boolean;
+  guardReason?: "too_short" | "too_long" | "rate_limited" | "in_flight" | "paused" | "unavailable";
+  guardMessage?: string;
 }
 
 export function buildSummariesFromCapture(
@@ -377,110 +472,18 @@ export function buildSummariesFromCapture(
   };
 }
 
-/**
- * Pipeline:
- * 1. Try local Qwen via Ollama (POST <ollamaUrl>/api/chat) directly from browser.
- * 2. If unreachable, call /api/orders/parse (which tries server Ollama -> Gemini API backup).
- * 3. If both fail, build local editable fallback so order is NEVER blocked.
- */
-export async function runKeywordCapturePipeline(params: {
-  transcript: string;
-  ollamaUrl: string;
-  ollamaModel: string;
-  spokenLanguage: Language;
-  uiLanguage: Language;
-  shopType: string;
-  shopName: string;
-}): Promise<CapturePipelineOutcome> {
-  const {
-    transcript,
-    ollamaUrl,
-    ollamaModel,
-    spokenLanguage,
-    uiLanguage,
-    shopType,
-    shopName,
-  } = params;
-
-  const cleanBase = ollamaUrl.replace(/\/+$/, "");
-
-  // Step 1: Try Local Ollama Qwen directly
-  try {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3200);
-    const res = await fetch(`${cleanBase}/api/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model: ollamaModel || "qwen3:8b",
-        stream: false,
-        think: false,
-        options: { temperature: 0 },
-        format: QWEN_JSON_SCHEMA,
-        messages: [
-          { role: "system", content: QWEN_SYSTEM_PROMPT },
-          { role: "user", content: transcript },
-        ],
-      }),
-    });
-    clearTimeout(timer);
-
-    if (res.ok) {
-      const data = await res.json();
-      const contentStr = data?.message?.content ?? data?.response ?? "{}";
-      const parsed = JSON.parse(contentStr) as Partial<KeywordCaptureResult>;
-      const checked = applyCodeSideChecks(parsed, transcript);
-      const summaries = buildSummariesFromCapture(checked, transcript);
-      return {
-        capture: checked,
-        textEn: summaries.textEn,
-        textTa: summaries.textTa,
-        usedBackup: false,
-        offlineFallback: false,
-      };
-    }
-  } catch {
-    // Local Ollama unreachable — fall back cleanly
-  }
-
-  // Step 2: Server fallback (tries server-side Ollama if reachable, else Gemini API)
-  try {
-    const res = await fetch("/api/orders/parse", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        transcript,
-        ollamaUrl: cleanBase,
-        ollamaModel: ollamaModel || "qwen3:8b",
-        spokenLanguage,
-        uiLanguage,
-        shopType,
-        shopName,
-      }),
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      const checked = applyCodeSideChecks(data.capture, transcript);
-      const fallbackSummaries = buildSummariesFromCapture(checked, transcript);
-      return {
-        capture: checked,
-        textEn: data.textEn || fallbackSummaries.textEn,
-        textTa: data.textTa || fallbackSummaries.textTa,
-        usedBackup: Boolean(data.usedBackup),
-        offlineFallback: false,
-      };
-    }
-  } catch {
-    // Gemini unreachable too — fall through to editable manual form
-  }
-
-  // Step 3: Never block the order — offline manual editable fallback
+function buildTypedFallbackOutcome(
+  transcript: string,
+  guardReason?: CapturePipelineOutcome["guardReason"],
+  guardMessage?: string,
+  shopType?: string,
+  shopItemHistory: string[] = []
+): CapturePipelineOutcome {
+  const trimmed = transcript.trim();
   const checked = applyCodeSideChecks(
     {
       addressed_person: null,
-      items: [{ name: transcript.trim().slice(0, 48), qty: 1, unit: null }],
+      items: trimmed ? [{ name: trimmed.slice(0, 48), qty: 1, unit: null }] : [],
       fulfilment: null,
       location: null,
       time: null,
@@ -488,14 +491,149 @@ export async function runKeywordCapturePipeline(params: {
       missing: [],
       confidence: 0.4,
     },
-    transcript
+    trimmed,
+    new Date(),
+    shopType,
+    shopItemHistory
   );
-  const summaries = buildSummariesFromCapture(checked, transcript);
+  if (checked.items.length === 0 && trimmed) {
+    checked.items = [{ name: trimmed.slice(0, 48), qty: null, unit: null }];
+    checked.missing = checked.missing.filter((m) => m !== "items");
+  }
+  const summaries = buildSummariesFromCapture(checked, trimmed);
   return {
     capture: checked,
     textEn: summaries.textEn,
     textTa: summaries.textTa,
     usedBackup: true,
     offlineFallback: true,
+    guardReason,
+    guardMessage,
   };
+}
+
+/**
+ * Pipeline (explicit user action only):
+ * 1. Enforce min-word (2) and max-char (300) guards before touching the server.
+ * 2. Call POST /api/extract with { transcript, uiLanguage, userId }.
+ * 3. On rate-limit, pause, or failure, open the editable typed confirm-card form so the order never blocks.
+ */
+export async function runKeywordCapturePipeline(params: {
+  transcript: string;
+  spokenLanguage: Language;
+  uiLanguage: Language;
+  shopType: string;
+  shopName: string;
+  shopItemHistory?: string[];
+  userId?: string;
+}): Promise<CapturePipelineOutcome> {
+  const { transcript, uiLanguage, shopType, shopItemHistory, userId } = params;
+  const trimmed = transcript.trim();
+  const words = trimmed ? trimmed.split(/\s+/).filter(Boolean) : [];
+
+  if (words.length < AI_GUARD_CONFIG.minWords) {
+    return {
+      capture: {
+        addressed_person: null,
+        items: [],
+        fulfilment: null,
+        location: null,
+        time: null,
+        notes: null,
+        missing: ["items"],
+        confidence: 0,
+      },
+      textEn: "",
+      textTa: "",
+      usedBackup: false,
+      offlineFallback: false,
+      tooShort: true,
+      guardReason: "too_short",
+    };
+  }
+
+  if (trimmed.length > AI_GUARD_CONFIG.maxChars) {
+    return buildTypedFallbackOutcome(
+      trimmed,
+      "too_long",
+      undefined,
+      shopType,
+      shopItemHistory
+    );
+  }
+
+  try {
+    const res = await fetch("/api/extract", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        transcript: trimmed,
+        uiLanguage,
+        userId,
+      }),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data.guarded && data.reason === "too_short") {
+        return {
+          capture: {
+            addressed_person: null,
+            items: [],
+            fulfilment: null,
+            location: null,
+            time: null,
+            notes: null,
+            missing: ["items"],
+            confidence: 0,
+          },
+          textEn: "",
+          textTa: "",
+          usedBackup: false,
+          offlineFallback: false,
+          tooShort: true,
+          guardReason: "too_short",
+          guardMessage: data.message,
+        };
+      }
+
+      if (data.fallback) {
+        return buildTypedFallbackOutcome(
+          trimmed,
+          data.reason || "unavailable",
+          data.message,
+          shopType,
+          shopItemHistory
+        );
+      }
+
+      if (data.capture) {
+        const checked = applyCodeSideChecks(
+          data.capture,
+          trimmed,
+          new Date(),
+          shopType,
+          shopItemHistory
+        );
+        const fallbackSummaries = buildSummariesFromCapture(checked, trimmed);
+        return {
+          capture: checked,
+          textEn: data.textEn || fallbackSummaries.textEn,
+          textTa: data.textTa || fallbackSummaries.textTa,
+          usedBackup: false,
+          offlineFallback: false,
+        };
+      }
+    }
+  } catch {
+    // Server unreachable — fall through to editable confirm-card form
+  }
+
+  return buildTypedFallbackOutcome(
+    trimmed,
+    "unavailable",
+    undefined,
+    shopType,
+    shopItemHistory
+  );
 }

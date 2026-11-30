@@ -807,6 +807,7 @@ export default function App() {
             copy={copy}
             language={language}
             activeUser={activeUser}
+            activeDeskRole={deskRole}
             shop={activeShop}
             preferences={state.preferences}
             onChangeLanguage={handleChangeLanguage}

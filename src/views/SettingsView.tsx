@@ -1,14 +1,19 @@
 import React, { useEffect, useState } from "react";
 import { LogOut, Volume2 } from "lucide-react";
+import { AI_GUARD_CONFIG } from "../../aiGuardConfig";
 import { BlueprintPlate } from "../components/BlueprintIllustrations";
 import type { CopySet } from "../i18n/translations";
-import { findVoiceForLanguage, speakVoiceNote } from "../lib/speech";
-import type { Language, Shop, User, UserPreferences } from "../types";
+import {
+  findVoiceForLanguage,
+  playVoiceNoteWithServer,
+} from "../lib/speech";
+import type { Language, Role, Shop, User, UserPreferences } from "../types";
 
 interface SettingsViewProps {
   copy: CopySet;
   language: Language;
   activeUser: User;
+  activeDeskRole: Role;
   shop: Shop;
   preferences: UserPreferences;
   onChangeLanguage: (lang: Language) => void;
@@ -16,16 +21,77 @@ interface SettingsViewProps {
   onLogout: () => void;
 }
 
+interface RouteUsageItem {
+  callsToday: number;
+  globalCap: number;
+  callsThisMinute: number;
+  failuresToday: number;
+  cacheHitsToday: number;
+  circuitOpen: boolean;
+}
+
+interface AiUsageSnapshot {
+  istDate: string;
+  pauseAiCalls: boolean;
+  transcribe: RouteUsageItem;
+  extract: RouteUsageItem;
+  speak: RouteUsageItem;
+}
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   copy,
   language,
   activeUser,
+  activeDeskRole,
   shop,
   preferences,
   onChangeLanguage,
   onUpdatePreferences,
   onLogout,
 }) => {
+  const isOwner = activeUser.role === "owner" || activeDeskRole === "owner";
+  const [aiUsage, setAiUsage] = useState<AiUsageSnapshot | null>(null);
+  const [togglingPause, setTogglingPause] = useState(false);
+
+  useEffect(() => {
+    if (!isOwner) return;
+    let active = true;
+    (async () => {
+      try {
+        const res = await fetch("/api/ai/usage");
+        if (!res.ok || !active) return;
+        const data = (await res.json()) as AiUsageSnapshot;
+        if (active) setAiUsage(data);
+      } catch {
+        // ignore transient errors
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [isOwner]);
+
+  const handleTogglePauseAi = async () => {
+    if (!aiUsage || togglingPause) return;
+    const nextPaused = !aiUsage.pauseAiCalls;
+    setTogglingPause(true);
+    try {
+      const res = await fetch("/api/ai/pause", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paused: nextPaused }),
+      });
+      if (res.ok) {
+        setAiUsage((prev) =>
+          prev ? { ...prev, pauseAiCalls: nextPaused } : prev
+        );
+      }
+    } catch {
+      // ignore
+    } finally {
+      setTogglingPause(false);
+    }
+  };
   const [voiceInfo, setVoiceInfo] = useState(() =>
     findVoiceForLanguage(language)
   );
@@ -49,8 +115,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       language === "ta"
         ? "உங்கள் ஆர்டர் ஏற்கப்பட்டது. 30 நிமிடங்களில் தயாராகும்."
         : "Your order is accepted. It will be ready in 30 minutes.";
-    const res = speakVoiceNote(sample, language, preferences.speechRate);
-    setTestWarning(res.missingTamilVoice || res.unsupported);
+    void playVoiceNoteWithServer({
+      text: sample,
+      lang: language,
+      rateMode: preferences.speechRate,
+      speaker: preferences.sarvamSpeaker,
+      userId: activeUser.id,
+    }).then((res) => {
+      setTestWarning(res.missingTamilVoice || res.unsupported);
+    });
   };
 
   return (
@@ -280,6 +353,114 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </p>
           )}
         </div>
+
+        {/* Owner-Only Usage Panel: Per-Route Caps, Pause Toggle, Model & Speaker */}
+        {isOwner && (
+          <div className="md:col-span-2 bg-[#FAF7EE] border-2 border-[#102359] p-6 space-y-5">
+            <div className="space-y-1">
+              <h2 className="font-display text-2xl font-bold uppercase text-[#102359]">
+                {copy.settings.devPanelHeading}
+              </h2>
+              <p className="text-sm leading-relaxed text-[#4C5D8A]">
+                {copy.settings.devPanelDesc}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {[
+                {
+                  key: "transcribe" as const,
+                  title: copy.settings.transcribeQuotaLabel,
+                  fallbackCap: AI_GUARD_CONFIG.transcribeGlobalPerDay,
+                },
+                {
+                  key: "extract" as const,
+                  title: copy.settings.extractQuotaLabel,
+                  fallbackCap: AI_GUARD_CONFIG.extractGlobalPerDay,
+                },
+                {
+                  key: "speak" as const,
+                  title: copy.settings.speakQuotaLabel,
+                  fallbackCap: AI_GUARD_CONFIG.speakGlobalPerDay,
+                },
+              ].map((item) => {
+                const stats = aiUsage?.[item.key];
+                return (
+                  <div
+                    key={item.key}
+                    className="p-4 bg-[#F3EFE2] border border-[#102359]/20 space-y-2"
+                  >
+                    <span className="block font-mono-tech text-xs font-semibold uppercase text-[#102359]">
+                      {item.title}
+                    </span>
+                    <div className="font-display text-2xl font-extrabold text-[#102359] tabular-nums">
+                      {stats?.callsToday ?? 0} {copy.settings.ofLabel}{" "}
+                      {stats?.globalCap ?? item.fallbackCap}
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono-tech text-[11px] text-[#4C5D8A] tabular-nums">
+                      <span>
+                        {copy.settings.failuresLabel}:{" "}
+                        {stats?.failuresToday ?? 0}
+                      </span>
+                      <span>
+                        {copy.settings.cacheHitsLabel}:{" "}
+                        {stats?.cacheHitsToday ?? 0}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-[#102359]/15">
+              <label className="block">
+                <span className="block font-mono-tech text-xs text-[#4C5D8A] mb-1.5">
+                  {copy.settings.extractionModelLabel}
+                </span>
+                <input
+                  type="text"
+                  value={preferences.nimModel}
+                  onChange={(e) =>
+                    onUpdatePreferences({ nimModel: e.target.value })
+                  }
+                  placeholder={AI_GUARD_CONFIG.defaultNimModel}
+                  className="w-full px-3.5 py-2 text-sm font-mono-tech bg-[#F3EFE2] border border-[#102359]/25 text-[#102359] focus:outline-none focus:border-[#102359]"
+                />
+              </label>
+
+              <label className="block">
+                <span className="block font-mono-tech text-xs text-[#4C5D8A] mb-1.5">
+                  {copy.settings.speakerLabel}
+                </span>
+                <input
+                  type="text"
+                  value={preferences.sarvamSpeaker}
+                  onChange={(e) =>
+                    onUpdatePreferences({ sarvamSpeaker: e.target.value })
+                  }
+                  placeholder={AI_GUARD_CONFIG.defaultSarvamSpeaker}
+                  className="w-full px-3.5 py-2 text-sm font-mono-tech bg-[#F3EFE2] border border-[#102359]/25 text-[#102359] focus:outline-none focus:border-[#102359]"
+                />
+              </label>
+            </div>
+
+            <div className="pt-2 border-t border-[#102359]/15 flex flex-wrap items-center justify-between gap-3">
+              <p className="text-xs text-[#4C5D8A]">
+                {copy.settings.pauseAiHint}
+              </p>
+              <label className="inline-flex items-center gap-2.5 px-4 py-2 bg-[#F3EFE2] border border-[#102359]/25 text-xs sm:text-sm font-semibold text-[#102359] cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={Boolean(aiUsage?.pauseAiCalls)}
+                  disabled={!aiUsage || togglingPause}
+                  onChange={() => void handleTogglePauseAi()}
+                  className="w-4 h-4 accent-[#102359]"
+                />
+                <span>{copy.settings.pauseAiLabel}</span>
+              </label>
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -98,7 +98,6 @@ export interface CopySet {
     insertOrderBtn: string;
     confirmBtn: string;
     correctByVoiceBtn: string;
-    localAiOfflineBadge: string;
     humanMicError: string;
     minSuffix: string;
     pickupValue: string;
@@ -169,6 +168,11 @@ export interface CopySet {
     ownerEmptyOrders: string;
     switchRoleLabel: string;
     transcribingStatus: string;
+    backupVoiceStatus: string;
+    allVoiceFailedMsg: string;
+    inputTooShortMsg: string;
+    inputTooLongNotice: string;
+    rateLimitNotice: string;
   };
   database: {
     kicker: string;
@@ -239,6 +243,22 @@ export interface CopySet {
     tamilVoicesDetected: string;
     noTamilVoiceFound: string;
     englishVoicesDetected: string;
+    extractionHeading: string;
+    extractionDesc: string;
+    extractionModelLabel: string;
+    speakerLabel: string;
+    devPanelHeading: string;
+    devPanelDesc: string;
+    transcribeQuotaLabel: string;
+    extractQuotaLabel: string;
+    speakQuotaLabel: string;
+    aiCallsTodayLabel: string;
+    ofLabel: string;
+    callsThisMinuteLabel: string;
+    cacheHitsLabel: string;
+    failuresLabel: string;
+    pauseAiLabel: string;
+    pauseAiHint: string;
   };
 }
 
@@ -391,8 +411,8 @@ export const COPY: Record<Language, CopySet> = {
       listeningNow: "Listening... tap to stop",
       stopListening: "Stop Recording",
       micUnsupported:
-        "Voice recognition is unavailable in this browser. Use the typing fallback below.",
-      typingFallbackLabel: "Typing Fallback",
+        "Voice is not working right now. Please type your order.",
+      typingFallbackLabel: "Order Transcript",
       typingPlaceholder:
         "Type or edit order: e.g. 2 school uniforms hemming, pickup by 6 PM",
       followUpPlaceholder: "Answer the question: e.g. Today 5:30 PM",
@@ -415,9 +435,8 @@ export const COPY: Record<Language, CopySet> = {
       confirmCardTitle: "Review & Confirm",
       insertOrderBtn: "Insert",
       confirmBtn: "Confirm",
-      correctByVoiceBtn: "Correct by voice",
-      localAiOfflineBadge: "Local AI offline, using backup",
-      humanMicError: "Could not hear that, please try again or type it.",
+      correctByVoiceBtn: "Not right? Say again",
+      humanMicError: "Voice is not working right now. Please type your order.",
       minSuffix: "min",
       pickupValue: "Pickup at shop",
       approvePaymentBtn: "Approve payment",
@@ -484,7 +503,14 @@ export const COPY: Record<Language, CopySet> = {
       ownerWaitingPaymentBadge: "Waiting for customer payment approval",
       ownerEmptyOrders: "No orders recorded for this period yet.",
       switchRoleLabel: "Switch View",
-      transcribingStatus: "Transcribing voice...",
+      transcribingStatus: "Processing voice...",
+      backupVoiceStatus: "Using backup voice engine",
+      allVoiceFailedMsg: "Voice is not working right now. Please type your order.",
+      inputTooShortMsg:
+        "Please speak or type your order again (at least 2 words).",
+      inputTooLongNotice:
+        "Order is over 300 characters — please review and edit the card below.",
+      rateLimitNotice: "Please wait a moment and try again",
     },
     database: {
       kicker: "OWNER LEDGER & SHOP ISOLATION",
@@ -561,6 +587,25 @@ export const COPY: Record<Language, CopySet> = {
       tamilVoicesDetected: "Tamil voices detected",
       noTamilVoiceFound: "No Tamil voice installed on this device.",
       englishVoicesDetected: "English voices detected",
+      extractionHeading: "Order Keyword Extraction",
+      extractionDesc:
+        "Configure the extraction model and voice speaker identifiers.",
+      extractionModelLabel: "Extraction Model",
+      speakerLabel: "Voice Speaker",
+      devPanelHeading: "Owner Usage Panel · Voice & Extraction Limits",
+      devPanelDesc:
+        "Daily usage counters per route against their caps, plus pause control. Resets daily at midnight IST.",
+      transcribeQuotaLabel: "Voice Transcription",
+      extractQuotaLabel: "Keyword Capture",
+      speakQuotaLabel: "Voice Playback",
+      aiCallsTodayLabel: "Calls today",
+      ofLabel: "of",
+      callsThisMinuteLabel: "This min",
+      cacheHitsLabel: "Cache hits",
+      failuresLabel: "Failures",
+      pauseAiLabel: "Pause AI calls",
+      pauseAiHint:
+        "When paused, orders skip automated extraction and open the typed confirm card directly.",
     },
   },
   ta: {
@@ -710,8 +755,8 @@ export const COPY: Record<Language, CopySet> = {
       listeningNow: "கேட்கிறது... நிறுத்தத் தட்டவும்",
       stopListening: "பதிவை நிறுத்து",
       micUnsupported:
-        "இந்த உலாவியில் குரல் பதிவு இல்லை. கீழே உள்ள தட்டச்சு வசதியைப் பயன்படுத்தவும்.",
-      typingFallbackLabel: "தட்டச்சு மாற்று வழி",
+        "இப்போது குரல் பதிவு வேலை செய்யவில்லை. தயவுசெய்து உங்கள் ஆர்டரைத் தட்டச்சு செய்யவும்.",
+      typingFallbackLabel: "ஆர்டர் உரை",
       typingPlaceholder:
         "எ.கா. 2 பள்ளி சீருடை தையல், இன்று மாலை 6 மணிக்குள்",
       followUpPlaceholder: "பதிலை உள்ளிடவும்: எ.கா. இன்று மாலை 5:30 மணி",
@@ -734,10 +779,9 @@ export const COPY: Record<Language, CopySet> = {
       confirmCardTitle: "சரிபார்த்து பதிவு செய்க",
       insertOrderBtn: "ஆர்டரைப் பதிவு செய்",
       confirmBtn: "உறுதி செய்",
-      correctByVoiceBtn: "குரலால் திருத்து",
-      localAiOfflineBadge: "உள்ளூர் AI இணைப்பில்லை, மாற்று உதவி இயங்குகிறது",
+      correctByVoiceBtn: "சரியில்லையா? மீண்டும் சொல்லுங்கள்",
       humanMicError:
-        "தெளிவாகக் கேட்கவில்லை, மீண்டும் முயற்சிக்கவும் அல்லது தட்டச்சு செய்யவும்.",
+        "இப்போது குரல் பதிவு வேலை செய்யவில்லை. தயவுசெய்து உங்கள் ஆர்டரைத் தட்டச்சு செய்யவும்.",
       minSuffix: "நிமி",
       pickupValue: "கடையில் பெறுதல்",
       approvePaymentBtn: "கட்டணத்தை அங்கீகரி",
@@ -805,7 +849,15 @@ export const COPY: Record<Language, CopySet> = {
       ownerWaitingPaymentBadge: "வாடிக்கையாளர் கட்டண அங்கீகாரத்திற்காக காத்திருக்கிறது",
       ownerEmptyOrders: "இந்தக் காலத்தில் ஆர்டர்கள் இல்லை.",
       switchRoleLabel: "பார்வையை மாற்று",
-      transcribingStatus: "குரல் எழுத்தாக மாற்றப்படுகிறது...",
+      transcribingStatus: "குரல் செயலாக்கப்படுகிறது...",
+      backupVoiceStatus: "மாற்று குரல் இயந்திரம் பயன்படுத்தப்படுகிறது",
+      allVoiceFailedMsg:
+        "இப்போது குரல் பதிவு வேலை செய்யவில்லை. தயவுசெய்து உங்கள் ஆர்டரைத் தட்டச்சு செய்யவும்.",
+      inputTooShortMsg:
+        "தயவுசெய்து குறைந்தது 2 சொற்களில் ஆர்டரைப் பேசவும் அல்லது தட்டச்சு செய்யவும்.",
+      inputTooLongNotice:
+        "300 எழுத்துகளுக்கு மேல் உள்ளதால் கீழே உள்ள அட்டையில் நேரடியாகத் திருத்தலாம்.",
+      rateLimitNotice: "தயவுசெய்து சற்று நேரம் காத்திருந்து மீண்டும் முயற்சிக்கவும்",
     },
     database: {
       kicker: "உரிமையாளர் தரவுத்தளம் · கடைத் தனிமைப்படுத்தல்",
@@ -882,6 +934,25 @@ export const COPY: Record<Language, CopySet> = {
       tamilVoicesDetected: "கண்டறியப்பட்ட தமிழ் குரல்கள்",
       noTamilVoiceFound: "இந்தச் சாதனத்தில் தமிழ் குரல் நிறுவப்படவில்லை.",
       englishVoicesDetected: "கண்டறியப்பட்ட ஆங்கிலக் குரல்கள்",
+      extractionHeading: "ஆர்டர் முக்கியச் சொல் பிரிப்பு",
+      extractionDesc:
+        "சொல் பிரிப்பு மாதிரி மற்றும் குரல் ஒலிபரப்புப் பேச்சாளர் பெயர்களை மாற்றலாம்.",
+      extractionModelLabel: "பிரிப்பு மாதிரிப் பெயர்",
+      speakerLabel: "குரல் பேச்சாளர் பெயர்",
+      devPanelHeading: "உரிமையாளர் பயன்பாட்டுப் பலகை · வரம்புக் கட்டுப்பாடு",
+      devPanelDesc:
+        "தினசரி அழைப்பு எண்ணிக்கை, தோல்விகள் மற்றும் சேமிப்புப் பயன்பாடு. தினமும் நள்ளிரவு IST-ல் புதுப்பிக்கப்படும்.",
+      transcribeQuotaLabel: "குரல் எழுத்தாக்கம்",
+      extractQuotaLabel: "சொல் பிரிப்பு",
+      speakQuotaLabel: "குரல் அறிவிப்பு",
+      aiCallsTodayLabel: "இன்றைய அழைப்புகள்",
+      ofLabel: "/",
+      callsThisMinuteLabel: "இந்த நிமிடம்",
+      cacheHitsLabel: "சேமிப்பு",
+      failuresLabel: "தோல்விகள்",
+      pauseAiLabel: "AI அழைப்புகளை நிறுத்து",
+      pauseAiHint:
+        "நிறுத்தப்பட்டால், தானியங்கி பிரிப்பு தவிர்க்கப்பட்டு நேரடியாகத் தட்டச்சு உறுதி அட்டை திறக்கும்.",
     },
   },
 };

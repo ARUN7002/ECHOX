@@ -132,6 +132,6 @@ export interface UserPreferences {
   defaultSpeakLanguage: Language;
   speechRate: "normal" | "slow";
   autoAnnounceInDesk: boolean;
-  ollamaUrl: string;
-  ollamaModel: string;
+  nimModel: string;
+  sarvamSpeaker: string;
 }

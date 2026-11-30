@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
+  Loader2,
   Mic,
   MicOff,
   Pencil,
@@ -9,6 +10,7 @@ import {
   Send,
   Volume2,
 } from "lucide-react";
+import { AI_GUARD_CONFIG } from "../../aiGuardConfig";
 import { BlueprintPlate } from "../components/BlueprintIllustrations";
 import type { CopySet } from "../i18n/translations";
 import {
@@ -20,6 +22,7 @@ import {
 import {
   getPreferredAudioMimeType,
   getSpeechRecognitionCtor,
+  playVoiceNoteWithServer,
   speakVoiceNote,
   transcribeAudioWithServer,
   type SpeechRecognitionInstance,
@@ -92,7 +95,6 @@ interface PendingConfirmState {
   textEn: string;
   textTa: string;
   rawTranscript: string;
-  usedBackup: boolean;
 }
 
 export const DeskView: React.FC<DeskViewProps> = ({
@@ -118,10 +120,12 @@ export const DeskView: React.FC<DeskViewProps> = ({
   );
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [transcript, setTranscript] = useState("");
   const [isParsing, setIsParsing] = useState(false);
-  const [micErrorMsg, setMicErrorMsg] = useState<string | null>(null);
-  const [micUnsupported, setMicUnsupported] = useState(false);
+  const [voiceBackupUsed, setVoiceBackupUsed] = useState(false);
+  const [allVoiceFailed, setAllVoiceFailed] = useState(false);
+  const [extractNotice, setExtractNotice] = useState<string | null>(null);
 
   const [pendingConfirm, setPendingConfirm] =
     useState<PendingConfirmState | null>(null);
@@ -169,14 +173,27 @@ export const DeskView: React.FC<DeskViewProps> = ({
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
   const stopCaptureFnRef = useRef<(() => void) | null>(null);
   const lastAutoSpokenNotifIdRef = useRef<string | null>(null);
+  const lastCaptureTapAtRef = useRef<number>(0);
+  const extractInFlightRef = useRef<boolean>(false);
+
+  const MAX_RECORDING_SECONDS = AI_GUARD_CONFIG.maxRecordingSeconds;
 
   useEffect(() => {
     setSpeakLanguage(preferences.defaultSpeakLanguage || language);
   }, [language, preferences.defaultSpeakLanguage]);
 
+  const clearRecordTimer = () => {
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+      recordTimerRef.current = null;
+    }
+  };
+
   const cleanupMediaTracks = () => {
+    clearRecordTimer();
     if (mediaStreamRef.current) {
       mediaStreamRef.current.getTracks().forEach((track) => track.stop());
       mediaStreamRef.current = null;
@@ -185,6 +202,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
 
   useEffect(() => {
     return () => {
+      clearRecordTimer();
       recognitionRef.current?.abort();
       if (
         mediaRecorderRef.current &&
@@ -238,10 +256,17 @@ export const DeskView: React.FC<DeskViewProps> = ({
 
   const handleTapNotification = (notif: DeskNotification) => {
     const text = formatVoiceNotificationMessage(notif, language);
-    const result = speakVoiceNote(text, language, preferences.speechRate);
     setLastSpokenText(text);
-    setVoiceWarning(result.missingTamilVoice || result.unsupported);
     onMarkNotificationHeard(notif.id);
+    void playVoiceNoteWithServer({
+      text,
+      lang: language,
+      rateMode: preferences.speechRate,
+      speaker: preferences.sarvamSpeaker,
+      userId: activeUser.id,
+    }).then((result) => {
+      setVoiceWarning(result.missingTamilVoice || result.unsupported);
+    });
   };
 
   const stopAnyActiveCapture = () => {
@@ -257,14 +282,16 @@ export const DeskView: React.FC<DeskViewProps> = ({
     onFinalText?: (finalText: string) => void,
     currentlyActive?: boolean
   ) => {
+    if (isTranscribing) return;
     if (currentlyActive) {
       stopAnyActiveCapture();
       return;
     }
 
     stopAnyActiveCapture();
-    setMicUnsupported(false);
-    setMicErrorMsg(null);
+    setAllVoiceFailed(false);
+    setVoiceBackupUsed(false);
+    setRecordingSeconds(0);
 
     const Ctor = getSpeechRecognitionCtor();
     const canMediaRecord =
@@ -273,13 +300,12 @@ export const DeskView: React.FC<DeskViewProps> = ({
       typeof MediaRecorder !== "undefined";
 
     if (!Ctor && !canMediaRecord) {
-      setMicUnsupported(true);
+      setAllVoiceFailed(true);
       onStateChange(false);
       return;
     }
 
-    let latestSpeechText = "";
-    let speechHadFatalError = false;
+    let speechRecBackupText = "";
     let settled = false;
     let recorderActive = false;
     const audioChunks: BlobPart[] = [];
@@ -291,42 +317,45 @@ export const DeskView: React.FC<DeskViewProps> = ({
       onStateChange(false);
       cleanupMediaTracks();
 
-      const liveTranscript = latestSpeechText.trim();
-      if (liveTranscript) {
-        onResultText(liveTranscript);
-        onFinalText?.(liveTranscript);
-        return;
-      }
-
-      if (audioBlob && audioBlob.size > 350) {
+      // Fallback Chain Step 1 & 2: Server /api/transcribe (Sarvam Saaras v3 -> Gemini same recording)
+      if (audioBlob && audioBlob.size > 300) {
         setIsTranscribing(true);
         try {
-          const transcribed = await transcribeAudioWithServer(
+          const outcome = await transcribeAudioWithServer(
             audioBlob,
-            speakLanguage
+            speakLanguage,
+            activeUser.id
           );
-          if (transcribed) {
-            onResultText(transcribed);
-            onFinalText?.(transcribed);
-          } else {
-            setMicErrorMsg(copy.desk.humanMicError);
+          if (outcome.rateLimited) {
+            setExtractNotice(copy.desk.rateLimitNotice);
           }
-        } catch {
-          setMicErrorMsg(copy.desk.humanMicError);
+          if (outcome.transcript) {
+            setVoiceBackupUsed(outcome.usedBackup);
+            setAllVoiceFailed(false);
+            onResultText(outcome.transcript);
+            onFinalText?.(outcome.transcript);
+            return;
+          }
         } finally {
           setIsTranscribing(false);
         }
+      }
+
+      // Fallback Chain Step 3: Browser SpeechRecognition if available
+      const backupText = speechRecBackupText.trim();
+      if (backupText) {
+        setVoiceBackupUsed(true);
+        setAllVoiceFailed(false);
+        onResultText(backupText);
+        onFinalText?.(backupText);
         return;
       }
 
-      if (speechHadFatalError && !recorderActive) {
-        setMicUnsupported(true);
-      } else {
-        setMicErrorMsg(copy.desk.humanMicError);
-      }
+      // Fallback Chain Step 4: All voice options failed -> show typing fallback prompt
+      setAllVoiceFailed(true);
     };
 
-    // 1. Start MediaRecorder for reliable audio capture & Gemini transcription fallback
+    // Primary: getUserMedia + MediaRecorder (16 kHz mono WAV conversion on stop)
     if (canMediaRecord) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -357,18 +386,14 @@ export const DeskView: React.FC<DeskViewProps> = ({
         mediaRecorderRef.current = recorder;
         recorder.start(250);
         recorderActive = true;
-      } catch (err) {
+      } catch {
+        // Silently fall through to SpeechRecognition if MediaRecorder fails/denied
         cleanupMediaTracks();
-        const errName = err instanceof Error ? err.name : "";
-        if (errName === "NotAllowedError" || errName === "PermissionDeniedError") {
-          setMicUnsupported(true);
-          onStateChange(false);
-          return;
-        }
       }
     }
 
-    // 2. Also attach Web Speech API when available for instant live captions
+    // Silent Step 3 backup: Browser SpeechRecognition buffered passively if supported
+    let speechActive = false;
     if (Ctor) {
       try {
         recognitionRef.current?.abort();
@@ -385,25 +410,19 @@ export const DeskView: React.FC<DeskViewProps> = ({
           }
           const cleaned = combined.trim();
           if (cleaned) {
-            latestSpeechText = cleaned;
-            onResultText(cleaned);
+            speechRecBackupText = cleaned;
           }
         };
 
-        recognition.onerror = (err) => {
-          if (
-            err.error === "not-allowed" ||
-            err.error === "service-not-allowed"
-          ) {
-            speechHadFatalError = true;
-          }
-          // If MediaRecorder is running, keep recording seamlessly; otherwise end
+        recognition.onerror = () => {
+          speechActive = false;
           if (!recorderActive) {
             void finishCapture(null);
           }
         };
 
         recognition.onend = () => {
+          speechActive = false;
           if (!recorderActive) {
             void finishCapture(null);
           }
@@ -411,20 +430,20 @@ export const DeskView: React.FC<DeskViewProps> = ({
 
         recognitionRef.current = recognition;
         recognition.start();
+        speechActive = true;
       } catch {
-        if (!recorderActive) {
-          setMicErrorMsg(copy.desk.humanMicError);
-          onStateChange(false);
-          return;
-        }
+        speechActive = false;
       }
-    } else if (!recorderActive) {
-      setMicUnsupported(true);
+    }
+
+    if (!recorderActive && !speechActive) {
+      setAllVoiceFailed(true);
       onStateChange(false);
       return;
     }
 
-    stopCaptureFnRef.current = () => {
+    const stopFn = () => {
+      clearRecordTimer();
       try {
         recognitionRef.current?.stop();
       } catch {
@@ -444,7 +463,22 @@ export const DeskView: React.FC<DeskViewProps> = ({
       }
     };
 
+    stopCaptureFnRef.current = stopFn;
     onStateChange(true);
+
+    // Visible timer + auto-stop at 25 seconds (under Sarvam 30s REST limit)
+    const startedAt = Date.now();
+    clearRecordTimer();
+    recordTimerRef.current = window.setInterval(() => {
+      const elapsed = Math.min(
+        MAX_RECORDING_SECONDS,
+        Math.floor((Date.now() - startedAt) / 1000)
+      );
+      setRecordingSeconds(elapsed);
+      if (elapsed >= MAX_RECORDING_SECONDS) {
+        stopFn();
+      }
+    }, 250);
   };
 
   const toggleMainListening = () => {
@@ -458,35 +492,71 @@ export const DeskView: React.FC<DeskViewProps> = ({
 
   const runCaptureAndShowCard = async (inputTranscript: string) => {
     const trimmed = inputTranscript.trim();
-    if (!trimmed) return;
+    if (!trimmed) {
+      setExtractNotice(copy.desk.inputTooShortMsg);
+      return;
+    }
+
+    const nowMs = Date.now();
+    if (
+      extractInFlightRef.current ||
+      nowMs - lastCaptureTapAtRef.current < AI_GUARD_CONFIG.tapDebounceMs
+    ) {
+      return;
+    }
+    lastCaptureTapAtRef.current = nowMs;
+    extractInFlightRef.current = true;
 
     setIsParsing(true);
-    setMicErrorMsg(null);
+    setAllVoiceFailed(false);
+    setExtractNotice(null);
     setEditingChip(null);
     setAnsweringMissing(null);
     setMissingAnswerDraft("");
 
     try {
+      const shopItemHistory = Array.from(
+        new Set(
+          orders
+            .filter((o) => o.shop_id === shop.id)
+            .map((o) => o.item_summary)
+            .filter(Boolean)
+        )
+      );
+
       const outcome = await runKeywordCapturePipeline({
         transcript: trimmed,
-        ollamaUrl: preferences.ollamaUrl || "http://localhost:11434",
-        ollamaModel: preferences.ollamaModel || "qwen3:8b",
         spokenLanguage: speakLanguage,
         uiLanguage: language,
         shopType: shop.type,
         shopName: shop.name,
+        shopItemHistory,
+        userId: activeUser.id,
       });
+
+      if (outcome.tooShort) {
+        setExtractNotice(copy.desk.inputTooShortMsg);
+        return;
+      }
+
+      if (
+        outcome.guardReason === "rate_limited" ||
+        outcome.guardReason === "in_flight"
+      ) {
+        setExtractNotice(copy.desk.rateLimitNotice);
+      } else if (outcome.guardReason === "too_long") {
+        setExtractNotice(copy.desk.inputTooLongNotice);
+      }
 
       setPendingConfirm({
         capture: outcome.capture,
         textEn: outcome.textEn,
         textTa: outcome.textTa,
         rawTranscript: trimmed,
-        usedBackup: outcome.usedBackup,
       });
       setTranscript("");
 
-      if (outcome.capture.missing.length > 0) {
+      if (outcome.capture.missing.length > 0 && !outcome.offlineFallback) {
         const question = getFollowUpQuestionForMissing(
           outcome.capture.missing,
           language
@@ -496,15 +566,16 @@ export const DeskView: React.FC<DeskViewProps> = ({
         }
       }
     } catch {
-      setMicErrorMsg(copy.desk.humanMicError);
+      setAllVoiceFailed(true);
     } finally {
+      extractInFlightRef.current = false;
       setIsParsing(false);
     }
   };
 
   const handleSubmitTranscript = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!transcript.trim() || isParsing) return;
+    if (!transcript.trim() || isParsing || isTranscribing) return;
     await runCaptureAndShowCard(transcript);
   };
 
@@ -512,9 +583,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
     void startVoiceCapture(
       (txt) => setTranscript(txt),
       (active) => setIsListening(active),
-      (finalText) => {
-        void runCaptureAndShowCard(finalText);
-      },
+      undefined,
       isListening
     );
   };
@@ -640,7 +709,9 @@ export const DeskView: React.FC<DeskViewProps> = ({
     setEditingChip(null);
     setAnsweringMissing(null);
     setTranscript("");
-    setMicErrorMsg(null);
+    setAllVoiceFailed(false);
+    setVoiceBackupUsed(false);
+    setExtractNotice(null);
   };
 
   // Strict shop isolation
@@ -750,7 +821,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
 
   const renderConfirmCard = () => {
     if (!pendingConfirm) return null;
-    const { capture, rawTranscript, usedBackup } = pendingConfirm;
+    const { capture, rawTranscript } = pendingConfirm;
     const isLowConfidence = capture.confidence < 0.7;
     const chipHighlightClass = isLowConfidence
       ? "border-[#B9923B] bg-[#B9923B]/15 text-[#102359]"
@@ -825,11 +896,6 @@ export const DeskView: React.FC<DeskViewProps> = ({
           <h3 className="font-display text-lg font-bold uppercase text-[#102359]">
             {copy.desk.confirmCardTitle}
           </h3>
-          {usedBackup && (
-            <span className="font-mono-tech text-[11px] px-2 py-0.5 border border-[#B9923B] bg-[#B9923B]/15 text-[#8A6D27]">
-              {copy.desk.localAiOfflineBadge}
-            </span>
-          )}
         </div>
 
         {/* Editable Keyword Chips (non-null only) */}
@@ -1025,18 +1091,29 @@ export const DeskView: React.FC<DeskViewProps> = ({
         <div className="flex flex-col items-center py-2">
           <button
             type="button"
+            disabled={isTranscribing}
             onClick={toggleMainListening}
-            className={`w-24 h-24 rounded-full border-2 flex flex-col items-center justify-center gap-1.5 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#B9923B] ${
-              isListening
-                ? "bg-[#9A3412] border-[#C49A45] text-[#F3EFE2]"
+            className={`w-24 h-24 rounded-full border-2 flex flex-col items-center justify-center gap-1 transition-transform active:scale-95 focus-visible:outline-2 focus-visible:outline-[#B9923B] disabled:opacity-75 ${
+              isTranscribing
+                ? "bg-[#1E3882] border-[#C49A45] text-[#F3EFE2]"
+                : isListening
+                ? "bg-[#9A3412] border-[#C49A45] text-[#F3EFE2] animate-pulse"
                 : "bg-[#102359] border-[#C49A45] text-[#F3EFE2] hover:bg-[#1E3882]"
             }`}
             aria-label={
               isListening ? copy.desk.stopListening : copy.desk.tapToSpeak
             }
           >
-            {isListening ? (
-              <MicOff className="w-7 h-7" />
+            {isTranscribing ? (
+              <Loader2 className="w-7 h-7 animate-spin" />
+            ) : isListening ? (
+              <>
+                <MicOff className="w-6 h-6" />
+                <span className="font-mono-tech text-[11px] font-semibold tabular-nums">
+                  {String(recordingSeconds).padStart(2, "0")}/
+                  {MAX_RECORDING_SECONDS}s
+                </span>
+              </>
             ) : (
               <Mic className="w-7 h-7" />
             )}
@@ -1048,17 +1125,26 @@ export const DeskView: React.FC<DeskViewProps> = ({
               ? copy.desk.listeningNow
               : copy.desk.tapToSpeak}
           </span>
+
+          {voiceBackupUsed && !isListening && !isTranscribing && (
+            <span className="mt-1 font-mono-tech text-[11px] text-[#4C5D8A]">
+              {copy.desk.backupVoiceStatus}
+            </span>
+          )}
         </div>
 
-        {micUnsupported && (
-          <p className="p-3 bg-[#F3EFE2] border border-[#B9923B] text-xs text-[#102359]">
-            {copy.desk.micUnsupported}
+        {allVoiceFailed && (
+          <p className="p-3 bg-[#F3EFE2] border border-[#102359]/25 text-xs text-[#102359]">
+            {copy.desk.allVoiceFailedMsg}
           </p>
         )}
 
-        {micErrorMsg && (
-          <p className="p-3 bg-[#F3EFE2] border border-[#B9923B] text-xs text-[#102359]">
-            {micErrorMsg}
+        {extractNotice && (
+          <p
+            role="status"
+            className="p-3 bg-[#F3EFE2] border border-[#B9923B] text-xs font-medium text-[#102359]"
+          >
+            {extractNotice}
           </p>
         )}
 
@@ -1072,7 +1158,10 @@ export const DeskView: React.FC<DeskViewProps> = ({
             <textarea
               rows={2}
               value={transcript}
-              onChange={(e) => setTranscript(e.target.value)}
+              onChange={(e) => {
+                setTranscript(e.target.value);
+                if (extractNotice) setExtractNotice(null);
+              }}
               placeholder={copy.desk.typingPlaceholder}
               className="w-full p-3 text-sm bg-[#F3EFE2] border border-[#102359]/25 text-[#102359] focus:outline-none focus:border-[#102359]"
             />
@@ -1080,7 +1169,7 @@ export const DeskView: React.FC<DeskViewProps> = ({
 
           <button
             type="submit"
-            disabled={isParsing || !transcript.trim()}
+            disabled={isParsing || isTranscribing || !transcript.trim()}
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold bg-[#102359] text-[#F3EFE2] disabled:opacity-45 hover:bg-[#1E3882] transition-colors"
           >
             <Send className="w-4 h-4" />

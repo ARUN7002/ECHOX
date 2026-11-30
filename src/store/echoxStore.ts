@@ -1,3 +1,4 @@
+import { AI_GUARD_CONFIG } from "../../aiGuardConfig";
 import type {
   DeskNotification,
   Language,
@@ -835,8 +836,8 @@ export function buildSeedState(): EchoxState {
       defaultSpeakLanguage: "ta",
       speechRate: "normal",
       autoAnnounceInDesk: true,
-      ollamaUrl: "http://localhost:11434",
-      ollamaModel: "qwen3:8b",
+      nimModel: AI_GUARD_CONFIG.defaultNimModel,
+      sarvamSpeaker: AI_GUARD_CONFIG.defaultSarvamSpeaker,
     },
     orders,
     ledger,
@@ -868,8 +869,11 @@ export function loadEchoxState(): EchoxState {
         defaultSpeakLanguage: parsed.preferences?.defaultSpeakLanguage ?? "ta",
         speechRate: parsed.preferences?.speechRate ?? "normal",
         autoAnnounceInDesk: parsed.preferences?.autoAnnounceInDesk ?? true,
-        ollamaUrl: parsed.preferences?.ollamaUrl ?? "http://localhost:11434",
-        ollamaModel: parsed.preferences?.ollamaModel ?? "qwen3:8b",
+        nimModel:
+          parsed.preferences?.nimModel ?? AI_GUARD_CONFIG.defaultNimModel,
+        sarvamSpeaker:
+          parsed.preferences?.sarvamSpeaker ??
+          AI_GUARD_CONFIG.defaultSarvamSpeaker,
       },
       orders: normalizeOrders(parsed.orders ?? []),
       ledger: parsed.ledger ?? [],
@@ -900,6 +904,8 @@ export async function syncDatabaseToServer(state: EchoxState): Promise<void> {
         orders: state.orders,
         ledger: state.ledger,
         notifications: state.notifications,
+        nimModel: state.preferences.nimModel,
+        sarvamSpeaker: state.preferences.sarvamSpeaker,
       }),
     });
   } catch {
