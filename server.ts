@@ -11,7 +11,9 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
 const MODEL_NAME = "gemini-4-hydrogen";
-const DB_DIR = path.resolve(__dirname, "data");
+const DB_DIR = process.env.VERCEL
+  ? path.join("/tmp", "echox-data")
+  : path.resolve(__dirname, "data");
 const DB_FILE = path.join(DB_DIR, "echox-db.json");
 
 let activeNimModel: string = AI_GUARD_CONFIG.defaultNimModel;
@@ -713,7 +715,7 @@ function persistAiUsageToDb(): void {
 
 readDbFile();
 
-async function createApp() {
+export function createApiApp(): express.Express {
   const app = express();
   app.use(express.json({ limit: "12mb" }));
 
@@ -1481,6 +1483,12 @@ async function createApp() {
     }
   });
 
+  return app;
+}
+
+export const app = createApiApp();
+
+async function startStandaloneServer() {
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
@@ -1503,7 +1511,9 @@ async function createApp() {
   });
 }
 
-createApp().catch((err) => {
-  console.error("Failed to start server:", err);
-  process.exit(1);
-});
+if (!process.env.VERCEL) {
+  startStandaloneServer().catch((err) => {
+    console.error("Failed to start server:", err);
+    process.exit(1);
+  });
+}
